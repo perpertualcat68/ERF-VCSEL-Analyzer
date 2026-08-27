@@ -1,0 +1,9 @@
+{
+  "statusLine": {
+    "type": "command",
+    "command": "~/.cursor/statusline.sh",
+    "padding": 2,
+    "updateIntervalMs": 300,
+    "timeoutMs": 2000
+  }
+}
