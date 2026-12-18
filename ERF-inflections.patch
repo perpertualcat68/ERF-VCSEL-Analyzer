@@ -1,0 +1,172 @@
+diff --git a/README.md b/README.md
+index f6bc308..15f67a4 100644
+--- a/README.md
++++ b/README.md
+@@ -111,3 +111,17 @@ Development conventions and architecture notes are in
+ ## License
+ 
+ Released under the [MIT License](LICENSE) © 2026 Qian Gang.
++
++## Composite inflections
++
++Detailed results, JSON (`edge_inflections`) and the edge TXT file include
++the fitted center, numerical inflection and signed shift (inflection minus
++center) in nm. Thickness and uncertainty still use fitted centers.
++
++For each center, the analyzer brackets sign changes of the full second
++derivative and refines them with Brent's method. It seeks the nearest
++positive slope maximum for a rising step or negative slope minimum for a
++falling step, strictly inside the fitted range and neighboring center
++midpoints. A missing match is unresolved (JSON null, TXT NA). Merged
++steps need not have distinct inflections. Finite sampling can miss very
++close roots, and numerical precision does not imply measurement accuracy.
+diff --git a/erf_vcsel_analyzer_combined.py b/erf_vcsel_analyzer_combined.py
+index 57b0292..d0dd672 100644
+--- a/erf_vcsel_analyzer_combined.py
++++ b/erf_vcsel_analyzer_combined.py
+@@ -40,6 +40,7 @@ from vcsel_analyzer.logging_setup import setup_logging
+ from vcsel_analyzer.core import units as _units
+ from vcsel_analyzer.core import erf_model as _erf_model
+ from vcsel_analyzer.core import thickness as _thickness
++from vcsel_analyzer.core.inflections import edge_inflections
+ from vcsel_analyzer.core import fitting as _fitting
+ from vcsel_analyzer.io import dm3_loader as _dm3_loader
+ 
+@@ -2637,6 +2638,9 @@ class CombinedVCSELAnalyzer:
+             'timestamp': datetime.now().isoformat()
+         }
+         
++        self.fitting_results['edge_inflections'] = edge_inflections(
++            self.fitted_parameters, self.fitting_results['fitting_data_range'])
++
+         print(f"\nFitting Results:")
+         print(f"  Total parameters: {len(self.fitted_parameters)}")
+         print(f"  Edge positions found: {len(self.edge_positions)}")
+@@ -3100,10 +3104,13 @@ class CombinedVCSELAnalyzer:
+         text += "-"*50 + "\n"
+         edge_positions = self.fitting_results.get('edge_positions', [])
+         if edge_positions:
+-            edge_param_indices = [4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 52, 55, 58, 61, 64, 67, 70, 73, 76, 79, 82, 85, 88, 91, 94, 97]
+-            for i, pos in enumerate(edge_positions):
+-                param_num = edge_param_indices[i] if i < len(edge_param_indices) else f"k{4 + i*3}"
+-                text += f"Edge {i+1:2d} ({param_num}): {pos:8.2f} nm\n"
++            for i, row in enumerate(self.fitting_results['edge_inflections'], 1):
++                text += f"Edge {i:2d} ({row['parameter']}) center {row['center_nm']:.9f} nm"
++                if row['inflection_nm'] is None:
++                    text += " | inflection unresolved\n"
++                else:
++                    text += (f" | inflection {row['inflection_nm']:.9f} nm"
++                             f" | shift {row['shift_nm']:+.6g} nm\n")
+         else:
+             text += "No edge positions available\n"
+         text += "\n"
+@@ -4402,11 +4409,11 @@ class CombinedVCSELAnalyzer:
+             try:
+                 edge_filename = os.path.join(export_dir, f"vcsel_edge_positions_{timestamp}.txt")
+                 with open(edge_filename, 'w') as f:
+-                    f.write("Edge_Number\tPosition_nm\tParameter\n")
+-                    edge_param_indices = [4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 52, 55, 58, 61, 64, 67, 70, 73, 76, 79, 82, 85, 88, 91, 94, 97]
+-                    for i, pos in enumerate(self.edge_positions):
+-                        param_num = edge_param_indices[i] if i < len(edge_param_indices) else f"k{4 + i*3}"
+-                        f.write(f"{i+1}\t{pos:.6f}\t{param_num}\n")
++                    f.write("Edge_Number\tPosition_nm\tParameter\tInflection_nm\tShift_nm\n")
++                    for i, row in enumerate(self.fitting_results['edge_inflections'], 1):
++                        fields = [i, row['center_nm'], row['parameter'],
++                                  row['inflection_nm'], row['shift_nm']]
++                        f.write("\t".join("NA" if v is None else str(v) for v in fields) + "\n")
+                 print(f"✓ Edge positions exported to {edge_filename}")
+                 exported_files.append(edge_filename)
+             except Exception as edge_error:
+diff --git a/tests/test_inflections.py b/tests/test_inflections.py
+new file mode 100644
+index 0000000..33fe021
+--- /dev/null
++++ b/tests/test_inflections.py
+@@ -0,0 +1,25 @@
++import unittest
++
++from vcsel_analyzer.core.inflections import edge_inflections
++
++
++class InflectionTests(unittest.TestCase):
++    def test_single_negative_width(self):
++        row, = edge_inflections([5, 2, -3, 4], [8, 0])
++        self.assertAlmostEqual(row['inflection_nm'], 4)
++
++    def test_overlapping_out_of_order(self):
++        first, second = edge_inflections([0, 1, 1, 2, 1, 1, 0], [-4, 4])
++        self.assertEqual(first['parameter'], 'k7')
++        self.assertAlmostEqual(first['inflection_nm'], 0.0424959759227313, 13)
++        self.assertAlmostEqual(second['shift_nm'], -first['shift_nm'], 13)
++
++    def test_merged_and_cancelled(self):
++        for params in ([0, 1, 1, 0, 1, 1, .5], [0, 1, 1, 0, -1, 1, 0]):
++            for row in edge_inflections(params, [-4, 4]):
++                self.assertIsNone(row['inflection_nm'])
++
++    def test_opposite_steps_and_clipped_range(self):
++        p = [0, 1, 1, 0, -1, 1, 1]
++        self.assertLess(edge_inflections(p, [-2, 3])[0]['shift_nm'], 0)
++        self.assertIsNone(edge_inflections(p, [-.01, 3])[0]['shift_nm'])
+diff --git a/vcsel_analyzer/core/inflections.py b/vcsel_analyzer/core/inflections.py
+new file mode 100644
+index 0000000..c614131
+--- /dev/null
++++ b/vcsel_analyzer/core/inflections.py
+@@ -0,0 +1,56 @@
++"""Numerical inflections of the fitted sum, in spatial order."""
++
++import numpy as np
++from scipy.optimize import brentq
++
++from .thickness import edges_from_params
++
++
++def edge_inflections(parameters, fit_range):
++    """Match the nearest slope extremum of the correct polarity per edge.
++
++    Search only inside the fitted interval and between adjacent midpoints.
++    Midpoint ties and coincident centers have no unique assignment.
++    """
++    positions, indices, amplitudes, widths = edges_from_params(parameters)
++    lo, hi = sorted(map(float, fit_range))
++    c, a, w = map(lambda v: np.asarray(v, dtype=float),
++                  (positions, amplitudes, widths))
++    mid = (c[:-1] + c[1:]) / 2
++    rows = []
++    for i, center in enumerate(c):
++        row = dict(parameter=f"k{indices[i]+1}", center_nm=float(center),
++                   inflection_nm=None, shift_nm=None)
++        rows.append(row)
++        if not (lo < center < hi and a[i] and w[i]):
++            continue
++        if np.count_nonzero(c == center) > 1:
++            continue
++        left = max(lo, mid[i-1]) if i else lo
++        right = min(hi, mid[i]) if i+1 < len(c) else hi
++
++        # Work in offsets to retain shifts smaller than one ulp of center.
++        # Resolve narrow transitions even in a very long scan.
++        offsets = np.linspace(left-center, right-center, 257)
++        local = np.linspace(-10, 10, 641) / abs(w[i])
++        grid = np.unique(np.r_[offsets, local, 0.])
++        grid = grid[(grid >= left-center) & (grid <= right-center)]
++        polarity = np.sign(a[i] * w[i])
++
++        def curvature(t):
++            z = (center - c + np.asarray(t)[..., None]) * w
++            return -polarity * np.sum(a * w**2 * z * np.exp(-z*z), axis=-1)
++
++        values = curvature(grid)
++        nz = np.flatnonzero(values)
++        pairs = [(j, k) for j, k in zip(nz, nz[1:])
++                 if values[j] > 0 > values[k] and k-j <= 2]
++        for j, k in sorted(pairs, key=lambda p: min(abs(grid[p[0]]), abs(grid[p[1]]))):
++            shift = brentq(curvature, grid[j], grid[k], xtol=1e-15)
++            x = float(center + shift)
++            z = (center - c + shift) * w
++            slope = np.sum(a * w * np.exp(-z*z))
++            if left < x < right and polarity * slope > 0:
++                row.update(inflection_nm=x, shift_nm=float(shift))
++                break
++    return rows
