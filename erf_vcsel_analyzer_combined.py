@@ -40,6 +40,7 @@ from vcsel_analyzer.logging_setup import setup_logging
 from vcsel_analyzer.core import units as _units
 from vcsel_analyzer.core import erf_model as _erf_model
 from vcsel_analyzer.core import thickness as _thickness
+from vcsel_analyzer.core.inflections import edge_inflections
 from vcsel_analyzer.core import fitting as _fitting
 from vcsel_analyzer.io import dm3_loader as _dm3_loader
 
@@ -2637,6 +2638,9 @@ class CombinedVCSELAnalyzer:
             'timestamp': datetime.now().isoformat()
         }
         
+        self.fitting_results['edge_inflections'] = edge_inflections(
+            self.fitted_parameters, self.fitting_results['fitting_data_range'])
+
         print(f"\nFitting Results:")
         print(f"  Total parameters: {len(self.fitted_parameters)}")
         print(f"  Edge positions found: {len(self.edge_positions)}")
@@ -3100,10 +3104,13 @@ class CombinedVCSELAnalyzer:
         text += "-"*50 + "\n"
         edge_positions = self.fitting_results.get('edge_positions', [])
         if edge_positions:
-            edge_param_indices = [4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 52, 55, 58, 61, 64, 67, 70, 73, 76, 79, 82, 85, 88, 91, 94, 97]
-            for i, pos in enumerate(edge_positions):
-                param_num = edge_param_indices[i] if i < len(edge_param_indices) else f"k{4 + i*3}"
-                text += f"Edge {i+1:2d} ({param_num}): {pos:8.2f} nm\n"
+            for i, row in enumerate(self.fitting_results['edge_inflections'], 1):
+                text += f"Edge {i:2d} ({row['parameter']}) center {row['center_nm']:.9f} nm"
+                if row['inflection_nm'] is None:
+                    text += " | inflection unresolved\n"
+                else:
+                    text += (f" | inflection {row['inflection_nm']:.9f} nm"
+                             f" | shift {row['shift_nm']:+.6g} nm\n")
         else:
             text += "No edge positions available\n"
         text += "\n"
@@ -4402,11 +4409,11 @@ class CombinedVCSELAnalyzer:
             try:
                 edge_filename = os.path.join(export_dir, f"vcsel_edge_positions_{timestamp}.txt")
                 with open(edge_filename, 'w') as f:
-                    f.write("Edge_Number\tPosition_nm\tParameter\n")
-                    edge_param_indices = [4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 52, 55, 58, 61, 64, 67, 70, 73, 76, 79, 82, 85, 88, 91, 94, 97]
-                    for i, pos in enumerate(self.edge_positions):
-                        param_num = edge_param_indices[i] if i < len(edge_param_indices) else f"k{4 + i*3}"
-                        f.write(f"{i+1}\t{pos:.6f}\t{param_num}\n")
+                    f.write("Edge_Number\tPosition_nm\tParameter\tInflection_nm\tShift_nm\n")
+                    for i, row in enumerate(self.fitting_results['edge_inflections'], 1):
+                        fields = [i, row['center_nm'], row['parameter'],
+                                  row['inflection_nm'], row['shift_nm']]
+                        f.write("\t".join("NA" if v is None else str(v) for v in fields) + "\n")
                 print(f"✓ Edge positions exported to {edge_filename}")
                 exported_files.append(edge_filename)
             except Exception as edge_error:

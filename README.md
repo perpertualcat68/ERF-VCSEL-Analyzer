@@ -111,3 +111,17 @@ Development conventions and architecture notes are in
 ## License
 
 Released under the [MIT License](LICENSE) © 2026 Qian Gang.
+
+## Composite inflections
+
+Detailed results, JSON (`edge_inflections`) and the edge TXT file include
+the fitted center, numerical inflection and signed shift (inflection minus
+center) in nm. Thickness and uncertainty still use fitted centers.
+
+For each center, the analyzer brackets sign changes of the full second
+derivative and refines them with Brent's method. It seeks the nearest
+positive slope maximum for a rising step or negative slope minimum for a
+falling step, strictly inside the fitted range and neighboring center
+midpoints. A missing match is unresolved (JSON null, TXT NA). Merged
+steps need not have distinct inflections. Finite sampling can miss very
+close roots, and numerical precision does not imply measurement accuracy.
