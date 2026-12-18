@@ -17,7 +17,7 @@ logger = logging.getLogger("vcsel_analyzer.erf_model")
 
 def num_components(n_params):
     """Number of ERF components encoded by ``n_params`` parameters."""
-    return (int(n_params) - 1) // 3
+    return max(0, (int(n_params) - 1) // 3)
 
 
 def build_erf_model(x, parameters):
@@ -26,6 +26,8 @@ def build_erf_model(x, parameters):
     Identical to the original ``build_erf_model_numpy``.
     """
     parameters = np.asarray(parameters, dtype=np.float64)
+    if parameters.size == 0:
+        return np.zeros_like(x, dtype=np.float64)
     result = parameters[0]  # k1 (baseline)
 
     n = num_components(len(parameters))

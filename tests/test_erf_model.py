@@ -16,6 +16,13 @@ class TestErfModel(unittest.TestCase):
         self.assertEqual(num_components(1), 0)
         self.assertEqual(num_components(4), 1)
 
+    def test_num_components_never_negative(self):
+        # Guard: num_components should never return negative
+        self.assertEqual(num_components(0), 0)
+        self.assertEqual(num_components(1), 0)
+        self.assertEqual(num_components(2), 0)
+        self.assertEqual(num_components(3), 0)
+
     def test_build_matches_manual_single_component(self):
         x = np.linspace(-5, 5, 101)
         params = [2.0, 1.5, 0.8, 0.5]  # baseline, amp, width, pos
@@ -25,6 +32,12 @@ class TestErfModel(unittest.TestCase):
     def test_build_baseline_only(self):
         x = np.linspace(0, 1, 10)
         np.testing.assert_allclose(build_erf_model(x, [3.0]), np.full_like(x, 3.0))
+
+    def test_build_erf_model_empty_params(self):
+        # Guard: empty parameters should return zeros instead of crashing
+        x = np.linspace(0, 10, 50)
+        result = build_erf_model(x, [])
+        np.testing.assert_array_equal(result, np.zeros_like(x))
 
     def test_data_driven_initial_params_length_and_reproducibility(self):
         x = np.linspace(0, 100, 500)
